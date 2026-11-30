@@ -2,6 +2,7 @@
 # AppCenter 灰度的自动放量和回滚，只改 manifest，不传包。
 #
 #   rollout-appcenter.sh <channel> promote          按应用：apps.<App>.rolloutStartedAt 满 PROMOTE_AFTER_HOURS（默认 24）→ 该应用全量
+#                                                   （根目录 /Admin 例外：永远不自动全量，见 NEVER_AUTO_PROMOTE_ROOT）
 #   rollout-appcenter.sh <channel> rollback <App>   <App> 恢复成 previousApps 里的上一版，并且全量（已经拿到新版的设备退回去）
 #   rollout-appcenter.sh <channel> widen <App> <kind> <devices> <percent> [start|none]
 #                                                   <App> 的灰度改成 devices（逗号分隔，可以为空）+ deviceId%100<percent，
@@ -44,6 +45,9 @@ def due(started):
     hours = (now - datetime.datetime.fromisoformat(started)).total_seconds() / 3600
     return hours >= float(os.environ.get('PROMOTE_AFTER_HOURS', '24')), hours
 
+# 这些根目录应用 promote 永远不碰：灰度名单只能由人用 widen / add-devices 改
+NEVER_AUTO_PROMOTE_ROOT = {'Admin'}
+
 def strip(e):
     return {k: v for k, v in e.items() if k not in ('rollout', 'rolloutStartedAt')}
 
@@ -57,6 +61,10 @@ if action == 'promote':
             for name, e in (m.get(k) or {}).items():
                 label = name if k == 'apps' else '/' + name
                 if e.get('rollout') is None:
+                    continue
+                if k == 'rootApps' and name in NEVER_AUTO_PROMOTE_ROOT:
+                    # 门店根目录老后台 /Admin：只按店单定向发，永远不自动全量（10-31 自动全量把全网 /Admin 换成了 3.0，POS-226；POS-1188）
+                    print('%s 只定向发、不自动全量，跳过（要全量请人手 widen percent 100）' % label)
                     continue
                 ok, hours = due(e.get('rolloutStartedAt'))
                 if hours is None:
